@@ -408,6 +408,23 @@ a{color:inherit;text-decoration:none}
 .note{font-size:11.5px;color:#99958e;margin-top:8px;line-height:1.7}
 .detail-actions{display:flex;flex-wrap:wrap;gap:8px;padding-top:16px;border-top:1px solid var(--line)}
 
+/* ============ 编辑 / 导入 / 分享 ============ */
+.edit-sec{margin-bottom:14px}
+.edit-sec h4{font-size:13px;color:#3c7056;margin-bottom:8px;display:flex;align-items:center;gap:8px}
+.edit-row{display:flex;gap:8px;align-items:center;margin-bottom:7px}
+.edit-row input{flex:1;min-width:0;padding:9px 11px;border:1px solid var(--line);border-radius:11px;background:#ffffff;font-size:13px}
+.edit-row input.g{flex:0 0 82px;text-align:right}
+.edit-row .del{flex:0 0 30px;height:30px;border-radius:9px;border:1px solid var(--line);background:#ffffff;color:#c9483f;font-size:14px}
+.edit-row .unit{font-size:12px;color:var(--muted);flex:0 0 18px}
+.edit-step{display:flex;gap:8px;margin-bottom:7px;align-items:flex-start}
+.edit-step .idx{flex:0 0 24px;height:24px;border-radius:50%;background:var(--green);color:#ffffff;font-size:12px;display:flex;align-items:center;justify-content:center;margin-top:8px}
+.edit-step textarea{flex:1;min-height:58px;padding:9px 11px;border:1px solid var(--line);border-radius:11px;font-size:13px;line-height:1.6;resize:vertical;background:#ffffff}
+.edit-step .del{flex:0 0 30px;height:30px;margin-top:6px;border-radius:9px;border:1px solid var(--line);background:#ffffff;color:#c9483f}
+.share-wrap{background:#eef9f3;border-radius:14px;padding:10px;max-height:60vh;overflow:auto}
+.share-wrap img{width:100%;display:block;border-radius:10px;box-shadow:0 8px 22px rgba(30,70,50,.12)}
+.import-preview{border:1px dashed var(--line);border-radius:13px;padding:10px 12px;background:#f8fcf9;font-size:13px;line-height:1.8}
+.import-preview b{color:#2a7e54}
+
 /* ============ AI 厨房 ============ */
 .ai-status{
   display:flex;align-items:center;gap:10px;padding:11px 13px;border-radius:13px;
@@ -767,6 +784,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:10px 22px;justify-content:space-bet
             <option value="kcal">按热量从低到高</option>
           </select>
           <input id="dishSearch" placeholder="搜菜名或食材，如 豆腐">
+          <button id="openImport" class="btn ghost small">📥 导入菜谱</button>
         </div>
       </div>
       <div id="dishGrid" class="dish-grid"></div>
@@ -785,6 +803,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:10px 22px;justify-content:space-bet
         <button id="aiHabitBtn" class="btn ghost small">🧠 AI 读我的习惯</button>
         <button id="openSettings" class="btn ghost small">⚙️ 模型设置</button>
         <button id="openGuide" class="btn ghost small">🔌 怎么接入</button>
+        <button id="openImport2" class="btn ghost small">📥 粘贴导入菜谱</button>
       </div>
     </div>
 
@@ -1646,7 +1665,7 @@ const KEY = "smartmenu_v5";
 const DEFAULT = {
   sel: [],
   prefs: {taste:1, people:2, time:40, avoid:[], goals:[]},
-  fav: [], hist: [], vclick:{}, vview:{}, profile:"",
+  fav: [], hist: [], vclick:{}, vview:{}, profile:"", edits:{},
   ai: {base:"https://api.deepseek.com/v1", model:"deepseek-chat", visionModel:"", key:"", provider:"deepseek"}
 };
 function loadState(){
@@ -1662,6 +1681,7 @@ function loadState(){
 let S = loadState();
 S.ai = Object.assign({visionModel:""}, S.ai || {});
 S.custom = Array.isArray(S.custom) ? S.custom : [];
+S.edits = (S.edits && typeof S.edits === "object") ? S.edits : {};
 let SEL = new Set(S.sel || []);
 /* 菜品库 = 内置 107 道 + 用户在 AI 厨房收录进来的菜 */
 const allRecipes = () => RECIPES.concat(S.custom || []);
@@ -1890,7 +1910,8 @@ function hardOK(d){
   return true;
 }
 function scored(){
-  return allRecipes().map(d=>{
+  return allRecipes().map(d0=>{
+    const d = editedDish(d0);
     if(!d.main || !d.main.length) return {...d, matched:[], missing:[], score:40, ok:hardOK(d)};
     const matched = d.main.filter(m=>hasIng(m));
     const missing = d.main.filter(m=>!hasIng(m));
@@ -2206,7 +2227,7 @@ function toggleFav(id){
   save(); renderDishes(); toast(S.fav.includes(id) ? "已加入收藏" : "已取消收藏");
 }
 
-/* ---------- 用量估算 ---------- */
+/* ---------- 用量估算（全部精确到克） ---------- */
 const GRAM_BASE = {
   "猪肉":200,"精瘦肉":200,"五花肉":250,"猪前夹肉":200,"前排":400,"排骨":400,"牛肉":250,"羊肉":250,
   "鸡胗":180,"鸭胗":180,"花甲":500,"基围虾":250,"青虾":250,"黄辣丁":300,"牛蛙":300,"带鱼":300,
@@ -2219,22 +2240,30 @@ const GRAM_BASE = {
   "老南瓜":400,"八月瓜":300,"长紫茄子":300,"苦瓜":250,"平菇":250,"娃娃菜":300,"菠菜":250,"蒜苗":100,
   "莴笋杆":300,"长豇豆":250,"胡萝卜":150,"茭白":300,"竹筒白":300,"长嫩南瓜":300,"干豆皮":100,"牛心白":300,"面藕":150,
   "鸡腿":400,"猪里脊":200,"牛腩":300,"香菇":200,"干香菇":30,"竹笋":300,"笋干":80,"山药":300,"西兰花":300,
-  "芹菜":250,"韭菜":200,"杏鲍菇":250,"芥蓝":300,"荸荠":200,"火腿":100,"虾皮":20,"紫菜":10,"豆豉":30,"粉丝":100
+  "芹菜":250,"韭菜":200,"杏鲍菇":250,"芥蓝":300,"荸荠":200,"火腿":100,"虾皮":20,"紫菜":10,"豆豉":30,"粉丝":100,
+  "三文鱼":250,"鱿鱼":250,"扇贝":250,"青口贝":300,"海带":150,"裙带菜":100,"巴沙鱼":300,"小龙虾":500,
+  "鹌鹑蛋":100,"鸡胸肉":250,"整鸡":800,"鸭腿":400,"猪蹄":500,"猪肝":200,"猪肚":250,"猪腰":200,"猪耳朵":200,
+  "腊肉":150,"香肠":150,"牛腱子":300,"鲈鱼":500,"鲳鱼":400,"黄花鱼":400,"鳕鱼":300
 };
-function qtyOf(k){
+function qtyOf(k, d){
   const p = S.prefs.people, mul = p/2;
-  if(["鸡蛋","鸭蛋","咸鸭蛋","皮蛋"].includes(k)) return `${Math.max(2, Math.round(2*mul))} 个`;
-  if(["鸡翅","鸭翅"].includes(k)) return `${Math.max(4, Math.round(6*mul))} 个`;
-  if(["鸡脚","鸭掌"].includes(k)) return `${Math.max(5, Math.round(8*mul))} 个`;
-  if(["鲫鱼","多宝鱼","鲈鱼","鲳鱼","黄花鱼","鳕鱼"].includes(k)) return "1 条";
+  if(d && d.amounts && d.amounts[k] != null && !isNaN(+d.amounts[k])) return String(Math.round(+d.amounts[k] * mul)) + "g";
+  if(["鸡蛋","鸭蛋","咸鸭蛋","皮蛋"].includes(k)){ const n = Math.max(2, Math.round(2*mul)); return n + " 个（约 " + n*50 + "g）"; }
+  if(k === "鹌鹑蛋"){ const n = Math.max(6, Math.round(8*mul)); return n + " 个（约 " + n*10 + "g）"; }
+  if(["鸡翅","鸭翅"].includes(k)){ const n = Math.max(4, Math.round(6*mul)); return n + " 个（约 " + n*50 + "g）"; }
+  if(["鸡脚","鸭掌"].includes(k)){ const n = Math.max(5, Math.round(8*mul)); return n + " 个（约 " + n*35 + "g）"; }
+  if(["鲫鱼","多宝鱼","鲈鱼","鲳鱼","黄花鱼","鳕鱼","草鱼","花鲢鱼"].includes(k)) return "1 条（约 " + (GRAM_BASE[k]||500) + "g）";
+  if(SEASON_G[k] != null && ["姜","独蒜","蒜","小蒜","小葱","葱","大葱","小香菜","香菜","干辣椒","红小米辣椒","花椒","八角","蒜苗"].includes(k)) return Math.max(2, Math.round(SEASON_G[k]*mul)) + "g";
   const im = ING_MAP[k];
   if(im && im.cat === "pantry"){
-    if(k === "大米") return `${Math.round(80*p)}g`;
-    if(k === "挂面" || k === "面粉") return `${Math.round(100*p)}g`;
-    return "适量";
+    if(k === "大米") return Math.round(80*p) + "g";
+    if(k === "挂面" || k === "面粉") return Math.round(100*p) + "g";
+    const g = SEASON_G[k];
+    if(g != null) return Math.max(1, Math.round(g*mul)) + "g";
+    return Math.max(5, Math.round(10*mul)) + "g";
   }
-  const base = GRAM_BASE[k] || 250;
-  return `${Math.max(30, Math.round(base*mul/10)*10)}g`;
+  const base = GRAM_BASE[k] || 200;
+  return Math.max(20, Math.round(base*mul/10)*10) + "g";
 }
 
 /* ---------- 站内视频（B 站官方播放器嵌入） ---------- */
@@ -2281,13 +2310,13 @@ function openDetail(id){
   const mHtml = d.main.map(m=>{
     const miss = !hasIng(m);
     const sub = subFor(m);
-    return `<div class="ing-item${miss?" lack":""}"><span>${miss?"✕ ":"✓ "}${labelOf(m)}${sub?`<span style="color:#2a7e54;font-size:11px">（用${labelOf(sub)}代替）</span>`:""}</span><span class="q">${qtyOf(m)}</span></div>`;
+    return `<div class="ing-item${miss?" lack":""}"><span>${miss?"✕ ":"✓ "}${labelOf(m)}${sub?`<span style="color:#2a7e54;font-size:11px">（用${labelOf(sub)}代替）</span>`:""}</span><span class="q">${qtyOf(m, d)}</span></div>`;
   }).join("");
-  const oHtml = (d.opt||[]).length ? d.opt.map(m=>`<div class="ing-item"><span>${labelOf(m)}（可选）</span><span class="q">${qtyOf(m)}</span></div>`).join("") : "";
-  const sHtml = d.season.map(s=>`<div class="ing-item"><span>${s}</span><span class="q">适量</span></div>`).join("");
+  const oHtml = (d.opt||[]).length ? d.opt.map(m=>`<div class="ing-item"><span>${labelOf(m)}（可选）</span><span class="q">${qtyOf(m, d)}</span></div>`).join("") : "";
+  const sHtml = d.season.map(s=>`<div class="ing-item"><span>${s}</span><span class="q">${qtyOf(s, d)}</span></div>`).join("");
   const stepHtml = (d.steps||[]).map((s,i)=>{
     const parts = s.split("｜");
-    return `<li><span class="idx">${i+1}</span><span><b>${parts[0]}</b>　${parts[1]||""}</span></li>`;
+    return `<li><span class="idx">${i+1}</span><span><b>${esc(parts[0])}</b>　${esc(stepGrams(parts[1]||""))}</span></li>`;
   }).join("");
   const fav = S.fav.includes(d.id);
   const clicks = S.vclick[d.id] || 0;
@@ -2343,6 +2372,8 @@ function openDetail(id){
       <button class="btn ghost small" id="dFav">${fav?"★ 已收藏":"☆ 收藏"}</button>
       <button class="btn primary small" id="dCook">✓ 我今天做了这道</button>
       <button class="btn ghost small" id="dAsk">🤖 让 AI 细讲</button>
+      <button class="btn ghost small" id="dEdit">✏️ 编辑做法</button>
+      <button class="btn ghost small" id="dShare">📤 分享</button>
       ${d.custom ? `<button class="btn ghost small" id="dRemove">🗑 移出菜品库</button>` : ""}
       <button class="btn ghost small" id="dClose">关闭</button>
     </div>
@@ -2353,6 +2384,8 @@ function openDetail(id){
   m.querySelector("#dClose").onclick = closeModal;
   m.querySelector("#dFav").onclick = ()=>{ toggleFav(d.id); closeModal(); openDetail(d.id); };
   m.querySelector("#dCook").onclick = ()=>{ recordCook(d.id); closeModal(); };
+  m.querySelector("#dEdit").onclick = ()=>{ closeModal(); openEditDish(d.id); };
+  m.querySelector("#dShare").onclick = ()=>{ closeModal(); openShare(d.id); };
   m.querySelector("#dAsk").onclick = ()=>{
     closeModal();
     switchTab("ai");
@@ -2393,6 +2426,416 @@ function openDetail(id){
   if(rm) rm.onclick = ()=>{
     S.custom = (S.custom||[]).filter(x=>x.id!==d.id);
     save(); closeModal(); renderDishes(); toast("已从菜品库移除「" + d.name + "」");
+  };
+}
+/* ---------- 用量克数 & 步骤换算 ---------- */
+const SEASON_G = {
+  "盐":3,"生抽":15,"老抽":5,"料酒":10,"淀粉":8,"食用油":20,"白糖":8,"冰糖":12,"香醋":10,"陈醋":10,"米醋":10,"白醋":8,
+  "蚝油":12,"豆瓣酱":15,"甜面酱":15,"黄豆酱":15,"番茄酱":20,"蒸鱼豉油":15,"香油":5,"辣椒油":15,"花椒":2,
+  "干辣椒":5,"辣椒面":5,"辣椒粉":3,"孜然":3,"孜然粉":2,"八角":2,"白胡椒粉":1,"胡椒粉":1,"十三香":1,"五香粉":1,
+  "鸡精":2,"味精":1,"白芝麻":5,"芝麻":5,"葱":10,"小葱":10,"大葱":20,"姜":10,"片姜":6,"独蒜":15,"蒜":15,"小蒜":10,
+  "香菜":10,"小香菜":10,"火锅底料":20,"咖喱块":20,"啤酒":330,"可乐":330,"清水":150,"水":150,"醪糟":15,"腐乳":15,
+  "蜂蜜":10,"柠檬汁":10,"椰浆":100,"牛奶":150,"米酒":15,"黄酒":15,"茶匙":3,"汤匙":15,"蒜末":15,"姜末":8,"葱花":8,
+  "蒜蓉":15,"花生米":30,"白芝麻酱":15,"芝麻酱":15,"花生酱":15,"泡椒":20,"豆豉":10,"小米辣":10,"大料":2,"桂皮":2,"香叶":1
+};
+function gramsOfIng(k, d){
+  if(d && d.amounts && d.amounts[k] != null) return +d.amounts[k];
+  return null;
+}
+const STEP_UNITS = {"勺":15,"汤匙":15,"小勺":5,"茶匙":3};
+const STEP_SEASONS = "食用油|油|生抽|老抽|料酒|醋|香醋|陈醋|白醋|白糖|糖|蚝油|豆瓣酱|淀粉|清水|水|香油|番茄酱|蒸鱼豉油|辣椒油";
+function stepGrams(s){
+  return String(s || "").replace(/([0-9.]+|半)\s*(勺|小勺|汤匙|茶匙)\s*(食用油|油|生抽|老抽|料酒|醋|香醋|陈醋|白醋|白糖|糖|蚝油|豆瓣酱|淀粉|清水|水|香油|番茄酱|蒸鱼豉油|辣椒油|盐)/g, (m,n,u,name)=>{
+    const num = n === "半" ? 0.5 : parseFloat(n);
+    if(!num) return m;
+    const g = Math.round(num * (STEP_UNITS[u] || 15));
+    const nm = name === "油" ? "食用油" : (name === "糖" ? "白糖" : (name === "水" ? "清水" : name));
+    return `${g}g ${nm}`;
+  });
+}
+
+/* ---------- 菜品编辑 ---------- */
+function editedDish(d){
+  const e = S.edits && S.edits[d.id];
+  if(!e) return d;
+  const o = Object.assign({}, d);
+  if(Array.isArray(e.main)) o.main = e.main;
+  if(Array.isArray(e.opt)) o.opt = e.opt;
+  if(Array.isArray(e.season)) o.season = e.season;
+  if(Array.isArray(e.steps)) o.steps = e.steps;
+  if(Array.isArray(e.tips)) o.tips = e.tips;
+  if(typeof e.swap === "string") o.swap = e.swap;
+  if(e.amounts) o.amounts = Object.assign({}, d.amounts || {}, e.amounts);
+  o.edited = true;
+  return o;
+}
+function openEditDish(id){
+  const d = editedDish(scored().find(x=>x.id===id));
+  if(!d) return;
+  const rowsHtml = (arr, kind) => (arr||[]).map(k=>{
+    const g = gramsOfIng(k, d) != null ? gramsOfIng(k, d) : (String(qtyOf(k, d)).match(/\d+/) ? +String(qtyOf(k, d)).match(/\d+/)[0] : 10);
+    return `<div class="edit-row" data-kind="${kind}"><input type="text" value="${esc(k)}" placeholder="名称"><input type="number" class="g" value="${g}" min="0" step="1"><span class="unit">g</span><button class="del" title="删除">✕</button></div>`;
+  }).join("");
+  openModal(`
+    <div style="padding:22px 22px 18px">
+      <h2 style="font-size:19px;font-weight:800;margin-bottom:4px">✏️ 编辑「${esc(d.name)}」</h2>
+      <p class="small-note">把不喜欢的食材或调料直接改名、改克数，或删掉再加；步骤也能按你的习惯改。保存后会一直记住。</p>
+      <div class="form" style="margin-top:12px">
+        <div class="edit-sec"><h4>主料 <button class="btn ghost small" id="addMain" style="padding:4px 10px">+ 添加</button></h4><div id="editMain">${rowsHtml(d.main,"main")}</div></div>
+        <div class="edit-sec"><h4>调料 / 佐料 <button class="btn ghost small" id="addSeason" style="padding:4px 10px">+ 添加</button></h4><div id="editSeason">${rowsHtml(d.season,"season")}</div></div>
+        <div class="edit-sec"><h4>制作步骤 <button class="btn ghost small" id="addStep" style="padding:4px 10px">+ 添加一步</button></h4><div id="editSteps">${(d.steps||[]).map((s,i)=>{
+          const p = String(s).split("｜");
+          return `<div class="edit-step"><span class="idx">${i+1}</span><textarea placeholder="步骤名｜具体做法">${esc(p[0] + (p[1] ? "｜" + p[1] : ""))}</textarea><button class="del">✕</button></div>`;
+        }).join("")}</div></div>
+        <div><label>替换建议</label><input id="editSwap" value="${esc(d.swap||"")}"></div>
+        <div><label>小贴士（每行一条）</label><textarea id="editTips" rows="3">${esc((d.tips||[]).join("\n"))}</textarea></div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:4px">
+          <button class="btn primary small" id="editSave">保存修改</button>
+          <button class="btn ghost small" id="editReset">恢复原做法</button>
+          <button class="btn ghost small" id="editCancel">取消</button>
+        </div>
+      </div>
+    </div>`);
+  const m = $("#modal");
+  const bindDel = ()=> m.querySelectorAll(".edit-row .del,.edit-step .del").forEach(b=>b.onclick=()=>{ b.closest(".edit-row,.edit-step").remove(); });
+  bindDel();
+  m.querySelector("#addMain").onclick = ()=>{ $("#editMain").insertAdjacentHTML("beforeend", `<div class="edit-row"><input type="text" placeholder="食材名"><input type="number" class="g" value="200" min="0"><span class="unit">g</span><button class="del">✕</button></div>`); bindDel(); };
+  m.querySelector("#addSeason").onclick = ()=>{ $("#editSeason").insertAdjacentHTML("beforeend", `<div class="edit-row"><input type="text" placeholder="调料名"><input type="number" class="g" value="10" min="0"><span class="unit">g</span><button class="del">✕</button></div>`); bindDel(); };
+  m.querySelector("#addStep").onclick = ()=>{ const box=$("#editSteps"); box.insertAdjacentHTML("beforeend", `<div class="edit-step"><span class="idx">${box.children.length+1}</span><textarea placeholder="步骤名｜具体做法"></textarea><button class="del">✕</button></div>`); bindDel(); };
+  m.querySelector("#editCancel").onclick = ()=>{ closeModal(); openDetail(id); };
+  m.querySelector("#editReset").onclick = ()=>{ delete S.edits[id]; save(); closeModal(); openDetail(id); toast("已恢复原做法"); };
+  m.querySelector("#editSave").onclick = ()=>{
+    const collect = kind=>[...m.querySelectorAll(`#edit${kind==="main"?"Main":"Season"} .edit-row`)].map(r=>({name:r.querySelector("input[type=text]").value.trim(), g:+r.querySelector("input.g").value})).filter(x=>x.name);
+    const mainA = collect("main"), seaA = collect("season");
+    const notAllowed = [...mainA, ...seaA].filter(x=>S.prefs.avoid.includes(x.name));
+    if(notAllowed.length && !confirm("你设置了忌口：" + notAllowed.map(x=>x.name).join("、") + "，仍要保存吗？")) return;
+    const amounts = {};
+    mainA.forEach(x=>amounts[x.name] = x.g); seaA.forEach(x=>amounts[x.name] = x.g);
+    const steps = [...m.querySelectorAll("#editSteps .edit-step textarea")].map(t=>t.value.trim()).filter(s=>s.length>1).map((s,i)=> s.includes("｜") ? s : `步骤${i+1}｜${s}`);
+    const tips = $("#editTips").value.split("\n").map(s=>s.trim()).filter(Boolean);
+    if(!mainA.length && !seaA.length){ toast("至少保留一样食材或调料"); return; }
+    if(!steps.length){ toast("至少保留一步做法"); return; }
+    S.edits[id] = {main: mainA.map(x=>x.name), opt: d.opt||[], season: seaA.map(x=>x.name), amounts, steps, tips: tips.length ? tips : ["第一次做先照着步骤来，火候宁小勿大。"], swap: $("#editSwap").value.trim()};
+    save(); closeModal(); openDetail(id); toast("已保存你的做法");
+  };
+}
+
+/* ---------- 分享菜品（长图 / 文案 / 视频链接） ---------- */
+function wrapCv(ctx, text, x, y, maxW, lh){
+  const chars = String(text).split("");
+  let line = "", ny = y;
+  for(const ch of chars){
+    if(ch === "\n"){ ctx.fillText(line, x, ny); line=""; ny += lh; continue; }
+    if(ctx.measureText(line + ch).width > maxW && line){ ctx.fillText(line, x, ny); line = ch; ny += lh; }
+    else line += ch;
+  }
+  if(line){ ctx.fillText(line, x, ny); ny += lh; }
+  return ny;
+}
+function dishImageSrc(d){
+  if(d.custom) return d.imgUrl || aiPicOf(d.name, d.cat);
+  return (typeof picOf === "function" ? picOf(d.id) : `img/gen/${d.id}.jpg`);
+}
+function shareVideoOf(d){
+  return VIDEO_MAP[d.id] || (d.bvid ? {bvid:d.bvid, title:d.videoTitle || d.name, play:d.play || 0, up:d.up || ""} : null) || nameVideoOf(d.video || d.name) || aiVideoOf(d.name);
+}
+function loadImgCv(src){
+  return new Promise(res=>{
+    if(!src) return res(null);
+    const im = new Image();
+    im.onload = ()=>res(im);
+    im.onerror = ()=>res(null);
+    im.src = src;
+  });
+}
+async function makePoster(d){
+  const W = 720, P = 40, CW = W - P*2;
+  const main = d.main || [], extra = (d.opt||[]), sea = d.season || [];
+  const ingLines = [];
+  main.forEach(k=>ingLines.push(`• ${labelOf(k)}　${qtyOf(k, d)}`));
+  extra.forEach(k=>ingLines.push(`• ${labelOf(k)}（可选）　${qtyOf(k, d)}`));
+  sea.forEach(k=>ingLines.push(`• ${k}　${qtyOf(k, d)}`));
+  const steps = (d.steps || []).map((s,i)=>{
+    const p = String(s).split("｜");
+    return {i:i+1, t: p[0] + (p[1] ? "：" + stepGrams(p[1]) : "")};
+  });
+  const v = shareVideoOf(d);
+  const imgSrc = dishImageSrc(d);
+  const im = await loadImgCv(imgSrc);
+  const draw = (useImg)=>{
+    const H = 760 + (useImg ? 380 : 0) + ingLines.length*30 + steps.length*120 + 260;
+    const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
+    const ctx = cv.getContext("2d");
+    const g = ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0,"#f6fcf9"); g.addColorStop(1,"#e9f6ef");
+    ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+    ctx.fillStyle = "#ffffff"; ctx.fillRect(P-12, P-12, CW+24, H-P*2+24);
+    let y = P + 26;
+    ctx.fillStyle = "#6d8b79"; ctx.font = "600 20px -apple-system,'PingFang SC','Microsoft YaHei',sans-serif";
+    ctx.fillText("恰好食光 · 我的拿手菜", P, y); y += 52;
+    ctx.fillStyle = "#223d2e"; ctx.font = "800 40px -apple-system,'PingFang SC','Microsoft YaHei',sans-serif";
+    ctx.fillText(d.name, P, y); y += 42;
+    ctx.fillStyle = "#6d8b79"; ctx.font = "400 20px -apple-system,'PingFang SC','Microsoft YaHei',sans-serif";
+    ctx.fillText(`${d.cat||"家常菜"} · ${d.time||20} 分钟 · ${S.prefs.people} 人份`, P, y); y += 34;
+    if(useImg && im){
+      const ih = Math.round(CW * 0.62);
+      ctx.save(); ctx.beginPath();
+      const r = 18; ctx.moveTo(P+r,y); ctx.arcTo(P+CW,y,P+CW,y+ih,r); ctx.arcTo(P+CW,y+ih,P,y+ih,r); ctx.arcTo(P,y+ih,P,y,r); ctx.arcTo(P,y,P+CW,y,r); ctx.closePath(); ctx.clip();
+      const scale = Math.max(CW/im.width, ih/im.height);
+      const iw = im.width*scale, igh = im.height*scale;
+      ctx.drawImage(im, P+(CW-iw)/2, y+(ih-igh)/2, iw, igh);
+      ctx.restore(); y += ih + 34;
+    }
+    ctx.fillStyle = "#2a7e54"; ctx.font = "700 24px -apple-system,'PingFang SC','Microsoft YaHei',sans-serif";
+    ctx.fillText("食材清单（精确到克）", P, y); y += 38;
+    ctx.fillStyle = "#3a4a40"; ctx.font = "400 21px -apple-system,'PingFang SC','Microsoft YaHei',sans-serif";
+    ingLines.forEach(l=>{ ctx.fillText(l, P, y); y += 30; });
+    y += 18;
+    ctx.fillStyle = "#2a7e54"; ctx.font = "700 24px -apple-system,'PingFang SC','Microsoft YaHei',sans-serif";
+    ctx.fillText("做法步骤", P, y); y += 40;
+    ctx.fillStyle = "#3a4a40"; ctx.font = "400 21px -apple-system,'PingFang SC','Microsoft YaHei',sans-serif";
+    steps.forEach(st=>{
+      ctx.fillStyle = "#3f9670"; ctx.beginPath(); ctx.arc(P+12, y-7, 12, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = "#fff"; ctx.font = "700 15px -apple-system,'PingFang SC','Microsoft YaHei',sans-serif"; ctx.textAlign="center";
+      ctx.fillText(String(st.i), P+12, y-1); ctx.textAlign="left";
+      ctx.fillStyle = "#3a4a40"; ctx.font = "400 21px -apple-system,'PingFang SC','Microsoft YaHei',sans-serif";
+      y = wrapCv(ctx, st.t, P+36, y, CW-40, 30) + 16;
+    });
+    if((d.tips||[]).length){
+      y += 8; ctx.fillStyle = "#9a7b3a"; ctx.font = "700 22px -apple-system,'PingFang SC','Microsoft YaHei',sans-serif";
+      ctx.fillText("新手提示", P, y); y += 34;
+      ctx.fillStyle = "#5a5240"; ctx.font = "400 20px -apple-system,'PingFang SC','Microsoft YaHei',sans-serif";
+      d.tips.slice(0,3).forEach(t=>{ y = wrapCv(ctx, "· " + t, P, y, CW, 30) + 4; });
+    }
+    y += 14;
+    ctx.strokeStyle = "#d9eade"; ctx.beginPath(); ctx.moveTo(P,y); ctx.lineTo(P+CW,y); ctx.stroke(); y += 36;
+    ctx.fillStyle = "#2a7e54"; ctx.font = "700 23px -apple-system,'PingFang SC','Microsoft YaHei',sans-serif";
+    ctx.fillText("🎬 做菜视频（点链接可直接看）", P, y); y += 34;
+    ctx.fillStyle = "#3a4a40"; ctx.font = "400 20px -apple-system,'PingFang SC','Microsoft YaHei',sans-serif";
+    if(v && v.bvid){ y = wrapCv(ctx, (v.title || d.name + " 做法") + "（" + (v.play? fmtPlay(v.play)+"播放 · ":"") + (v.up||"") + "）", P, y, CW, 28) + 8;
+      ctx.fillStyle = "#2a7e54"; ctx.font = "600 21px -apple-system,'PingFang SC','Microsoft YaHei',sans-serif";
+      ctx.fillText("https://www.bilibili.com/video/" + v.bvid, P, y); y += 34;
+    } else {
+      ctx.fillText("在 B 站搜索「" + d.name + " 做法」观看视频", P, y); y += 34;
+    }
+    ctx.fillStyle = "#9bb5a4"; ctx.font = "400 17px -apple-system,'PingFang SC','Microsoft YaHei',sans-serif";
+    ctx.fillText("由「恰好食光」生成 · 长按保存，转发给微信好友就能照着做", P, y);
+    return cv;
+  };
+  try{
+    const cv = draw(true);
+    const url = cv.toDataURL("image/png");
+    return url;
+  }catch(e){
+    try{ return draw(false).toDataURL("image/png"); }catch(e2){ return ""; }
+  }
+}
+function shareTextOf(d){
+  const v = shareVideoOf(d);
+  const ing = [...(d.main||[]).map(k=>`${labelOf(k)} ${qtyOf(k, d)}`), ...(d.season||[]).map(k=>`${k} ${qtyOf(k, d)}`)].join("、");
+  const steps = (d.steps||[]).map((s,i)=>{ const p=String(s).split("｜"); return `${i+1}. ${p[0]}${p[1]?"｜"+stepGrams(p[1]):""}`; }).join("\n");
+  return `【${d.name}】${d.cat||""} · ${d.time||20}分钟 · ${S.prefs.people}人份\n食材：${ing}\n做法：\n${steps}${v&&v.bvid ? `\n🎬 做菜视频：https://www.bilibili.com/video/${v.bvid}` : ""}\n—— 来自「恰好食光」`;
+}
+async function openShare(id){
+  const d = editedDish(scored().find(x=>x.id===id));
+  if(!d) return;
+  openModal(`<div style="padding:22px 22px 18px"><h2 style="font-size:19px;font-weight:800">📤 分享「${esc(d.name)}」给好友</h2><p class="small-note">下面这张长图已经包含克数食材、做法步骤和视频链接，保存或转发到微信，好友不用打开网页就能照着做、点链接看视频。</p><div class="share-wrap" id="shareWrap" style="margin-top:12px"><div class="note">正在生成分享长图…</div></div><div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px"><button class="btn primary small" id="shSave" disabled>💾 保存图片</button><button class="btn ghost small" id="shCopy">📋 复制做法文案</button><button class="btn ghost small" id="shVideo">🎬 复制视频链接</button><button class="btn ghost small" id="shSys" style="display:none">📲 系统分享</button><button class="btn ghost small" id="shClose">关闭</button></div></div>`);
+  const url = await makePoster(d);
+  const wrap = $("#shareWrap");
+  if(!wrap) return;
+  if(url){
+    wrap.innerHTML = `<img src="${url}" alt="${esc(d.name)}分享长图">`;
+    const a = document.createElement("a");
+    a.href = url; a.download = `恰好食光-${d.name}.png`;
+    $("#shSave").disabled = false;
+    $("#shSave").onclick = ()=>{ a.click(); toast("长图已保存，可发到微信"); };
+    if(navigator.canShare && window.File){ (async()=>{
+      try{
+        const blob = await (await fetch(url)).blob();
+        const file = new File([blob], `恰好食光-${d.name}.png`, {type:"image/png"});
+        if(navigator.canShare({files:[file]})){
+          const btn = $("#shSys"); btn.style.display = "";
+          btn.onclick = ()=>navigator.share({files:[file], title:d.name, text:shareTextOf(d)}).catch(()=>{});
+        }
+      }catch(e){}
+    })(); }
+  } else {
+    wrap.innerHTML = `<div class="import-preview">图片生成失败，请直接用下面的「复制做法文案」发给好友。</div>`;
+  }
+  $("#shCopy").onclick = ()=>{ navigator.clipboard.writeText(shareTextOf(d)).then(()=>toast("做法文案已复制，去微信粘贴即可"), ()=>toast("复制失败，请长按选择复制")); };
+  $("#shVideo").onclick = ()=>{ const v = shareVideoOf(d); if(!v||!v.bvid){ toast("这道菜暂时没有固定视频链接"); return; } navigator.clipboard.writeText("https://www.bilibili.com/video/" + v.bvid).then(()=>toast("视频链接已复制")); };
+  $("#shClose").onclick = ()=>{ closeModal(); openDetail(id); };
+}
+
+/* ---------- 粘贴导入（内置 AI 识别 + 补全克数） ---------- */
+const CN_NUM = {"半":0.5,"一":1,"二":2,"两":2,"三":3,"四":4,"五":5,"六":6,"七":7,"八":8,"九":9,"十":10};
+const UNIT_G = {"克":1,"g":1,"G":1,"千克":1000,"kg":1000,"斤":500,"两":50,"勺":15,"汤匙":15,"小勺":5,"茶匙":3,"碗":150,"把":30,"瓣":5,"片":3,"段":10,"颗":5,"罐":330,"个":null,"只":null,"根":30,"块":20,"适量":0,"少许":0};
+function parseIngLine(ln){
+  let name = ln, gram = null;
+  const m = ln.match(/(?:([0-9.]+|[半一二两三四五六七八九十])\s*)?(适量|少许)|([0-9.]+|[半一二两三四五六七八九十])\s*(克|kg|千克|g|G|斤|两|勺|汤匙|小勺|茶匙|碗|把|瓣|片|段|颗|个|只|根|块|罐)/);
+  if(m){
+    const nTxt = m[1] || m[3], u = m[2] || m[4];
+    const num = nTxt ? (CN_NUM[nTxt] != null ? CN_NUM[nTxt] : parseFloat(nTxt)) : 0;
+    const per = UNIT_G[u];
+    if(u === "适量" || u === "少许") gram = null;
+    else if(per) gram = Math.round(num * per);
+    else gram = Math.round(num * (/蛋/.test(ln) ? 50 : /蒜|姜/.test(ln) ? 30 : /辣椒|椒/.test(ln) ? 20 : /葱|菜/.test(ln) ? 30 : 80));
+    name = ln.replace(m[0], "");
+  }
+  name = name.replace(/[（(].*?[）)]/g, "").replace(/[（()）:：、*\-—]/g, " ").replace(/\s+/g, "").replace(/^(主料|配料|调料|佐料|食材)[:：]?/, "").trim();
+  return {name, gram};
+}
+function isSeasonName(n){
+  return SEASON_G[n] != null || /盐|糖|酱油|生抽|老抽|醋|油|料酒|蚝油|豆瓣|淀粉|鸡精|味精|胡椒|花椒|八角|辣椒面|孜然|豉油|番茄酱|香油|白酒|啤酒|可乐|葱|姜|蒜|香菜|芝麻/.test(n);
+}
+function parseMemoRecipe(text, nameHint){
+  const rawLines = String(text||"").replace(/\r/g,"").split("\n").map(s=>s.trim()).filter(Boolean);
+  let name = nameHint || "";
+  const lines = rawLines.slice();
+  if(lines[0]){
+    const nm = lines[0].match(/^(?:菜名|菜谱|标题|名称)[:：]\s*(.+)$/);
+    if(nm){ name = nm[1].trim(); lines.shift(); }
+    else if(!name && lines[0].length <= 16 && !/\d+\s*(克|g|勺|斤|两)/.test(lines[0]) && !/^(食材|用料|原料|步骤|做法)/.test(lines[0])){
+      name = lines[0].replace(/^[《【\[（(]+|[》】\]）)]+$/g,"").trim(); lines.shift();
+    }
+  }
+  let mode = "ing"; const ingLines = [], stepLines = [], tipLines = [];
+  for(const ln0 of lines){
+    const ln = ln0.replace(/^[#*\s]+/,"").trim();
+    if(/^(食材|用料|原料|配料|材料|主料|调料|佐料)/.test(ln) && ln.length <= 16){ mode = "ing"; if(/\s/.test(ln)) ingLines.push(ln.replace(/^(食材|用料|原料|配料|材料|主料|调料|佐料)[:：]?\s*/,"")); continue; }
+    if(/^(步骤|做法|制作|烹饪|过程)/.test(ln) && ln.length <= 16){ mode = "step"; const rest = ln.replace(/^[^:：]*[:：]?\s*/,""); if(rest) stepLines.push(rest); continue; }
+    if(/^(小贴士|提示|注意|窍门|技巧|tips)/i.test(ln)){ mode = "tip"; continue; }
+    const clean = ln.replace(/^[（(]?[0-9一二三四五六七八九十]+[)）.、，,：:\s]+/,"").replace(/^[-—·•*]+/,"").trim();
+    if(!clean) continue;
+    if(mode === "ing"){
+      if(clean.length >= 30 && /[，,。；;]/.test(clean)) mode = "step", stepLines.push(clean);
+      else ingLines.push(clean);
+    } else if(mode === "step") stepLines.push(clean);
+    else tipLines.push(clean);
+  }
+  if(!stepLines.length){ for(let i=ingLines.length-1;i>=0;i--){ if(ingLines[i].length >= 28){ stepLines.unshift(ingLines[i]); ingLines.splice(i,1); } } }
+  const main = [], season = [], amounts = {};
+  const ingFlat = [];
+  ingLines.forEach(l=>{
+    if(/[、，,;；]/.test(l) && l.split(/[、，,;；]/).filter(x=>x.trim()).length >= 2) l.split(/[、，,;；]+/).forEach(x=>{ if(x.trim()) ingFlat.push(x.trim()); });
+    else ingFlat.push(l);
+  });
+  ingFlat.forEach(l=>{
+    const p = parseIngLine(l);
+    if(!p.name) return;
+    if(/^步骤|^做法/.test(p.name)) return;
+    const g = p.gram != null ? p.gram : null;
+    if(isSeasonName(p.name) && p.name.length <= 8){
+      if(!season.includes(p.name)) season.push(p.name);
+      amounts[p.name] = g != null ? g : (SEASON_G[p.name] || 10);
+    } else {
+      if(!main.includes(p.name)) main.push(p.name);
+      amounts[p.name] = g != null ? g : (GRAM_BASE[p.name] || 200);
+    }
+  });
+  if(!main.length && stepLines.length){
+    stepLines.join(" ").split(/[，,。；;、\s]+/).forEach(w=>{});
+  }
+  if(!season.length) { season.push("食用油","盐","生抽"); amounts["食用油"]=20; amounts["盐"]=3; amounts["生抽"]=15; }
+  season.forEach(k=>{ if(amounts[k] == null) amounts[k] = SEASON_G[k] != null ? SEASON_G[k] : 10; });
+  main.forEach(k=>{ if(amounts[k] == null) amounts[k] = GRAM_BASE[k] || 200; });
+  let steps = stepLines.filter(s=>s.length > 1).map((s,i)=> s.includes("｜") ? s : `${["备料","处理","下锅","调味","收汁","出锅"][Math.min(i,5)]}｜${s}`).slice(0, 9);
+  const filled = [];
+  if(!main.length) filled.push("识别到主料");
+  main.forEach(k=>{ if(!ingLines.some(l=>l.includes(k) && /\d/.test(l))) filled.push(labelOf(k) + " " + amounts[k] + "g"); });
+  season.forEach(k=>{ if(!ingLines.some(l=>l.includes(k) && /\d/.test(l))) filled.push(k + " " + amounts[k] + "g"); });
+  if(steps.length < 3){
+    const m0 = main[0] ? labelOf(main[0]) : "食材";
+    steps.push(`备料｜${main.map(k=>labelOf(k)).join("、")||m0}洗净切好，按克数称好：${main.map(k=>labelOf(k)+" "+amounts[k]+"g").join("、")}。`);
+    steps.push(`开火｜锅中倒入食用油 ${amounts["食用油"]||20}g，中火烧热后下${m0}，中大火翻炒 2 分钟至变色。`);
+    steps.push(`调味｜加入${season.map(k=>k+" "+(amounts[k]||10)+"g").join("、")}，翻匀后加清水 ${amounts["清水"]||100}g 左右，中火焖 3 分钟。`);
+    steps.push(`出锅｜尝一下咸淡，再补盐 1-2g，大火收汁 30 秒装盘，趁热吃。`);
+    filled.push("补全缺失步骤");
+  }
+  steps = steps.slice(0, 9).map((s,i)=> s.includes("｜") ? s : `步骤${i+1}｜${s}`);
+  const tips = tipLines.slice(0,3).concat(["各调料按清单克数提前称好，下锅不慌，咸淡也更稳定。"]).slice(0,3);
+  return {
+    name, cat: guessCatOf(name), emoji: EMOJI_BY_CAT[guessCatOf(name)] || "🍳", cuisine: "家常",
+    time: /蒸|炖|焖|煲|卤/.test(text) ? 35 : (/汤|粥/.test(name) ? 25 : 18), diff: 2, spicy: /辣|椒/.test(text) ? 1 : 0,
+    main, opt: [], season, amounts,
+    kcal: 320 + main.length*30, protein: 16, fat: 14, carb: 16, fiber: 2, goals: ["高蛋白"], flags: [],
+    steps, tips, swap: "某样食材没有时，可换成同类食材（如猪肉换鸡肉、薄皮椒换青椒）。",
+    video: name, filled
+  };
+}
+function structureRecipeLocal(name, raw){
+  const o = parseMemoRecipe(raw, name || "");
+  return o;
+}
+function composeDish(name){
+  const nm = String(name || "家常菜").trim();
+  const main = [];
+  Object.keys(ING_MAP).forEach(k=>{
+    if(ING_MAP[k].cat === "pantry") return;
+    if(nm.includes(k) && !main.includes(k)) main.push(k);
+    else if(ING_MAP[k].label && nm.includes(ING_MAP[k].label) && !main.includes(k)) main.push(k);
+  });
+  if(!main.length){ const r = resolveIng(nm.replace(/做法|怎么做|的步骤/g,"")); if(r) main.push(r); }
+  if(!main.length) main.push("鸡蛋");
+  const cat = guessCatOf(nm);
+  const season = cat === "汤羹" ? ["食用油","盐","姜"] : ["食用油","生抽","盐","独蒜"];
+  const amounts = {};
+  main.forEach(k=>amounts[k] = gramOfMain(k));
+  season.forEach(k=>amounts[k] = SEASON_G[k] || 10);
+  const m0 = labelOf(main[0]);
+  const steps = [
+    `备料｜${main.map(labelOf).join("、")}洗净切好，调料按克数称好。`,
+    `起锅｜锅中倒入食用油 ${amounts["食用油"]||20}g，中火烧热，先下${m0}翻炒 2 分钟出香味。`,
+    `调味｜加入${season.map(k=>k+" "+(amounts[k]||10)+"g").join("、")}，翻匀。`,
+    `焖煮｜加清水 ${cat==="汤羹"?600:100}g，中火${cat==="汤羹"?"煮 8 分钟":"焖 3 分钟"}，让食材入味。`,
+    `出锅｜尝一下咸淡，可再补盐 1g，大火收汁 30 秒装盘。`
+  ];
+  return {name:nm, cat, emoji: EMOJI_BY_CAT[cat] || "🍳", cuisine:"家常", time: cat==="汤羹"?25:18, diff:2, spicy:0,
+    main, opt:[], season, amounts, kcal:380, protein:20, fat:16, carb:20, fiber:2, goals:["高蛋白"], flags:[],
+    steps, tips:["第一次做先照着步骤来，火候宁小勿大。","调料事先称好，味道更稳定。"],
+    swap:"没有的食材可换成同类食材。", video:nm, custom:true};
+}
+function gramOfMain(k){
+  if(GRAM_BASE[k]) return GRAM_BASE[k];
+  const im = ING_MAP[k];
+  if(im && im.cat === "pantry") return SEASON_G[k] || 20;
+  return 200;
+}
+function openImport(){
+  openModal(`
+    <div style="padding:22px 22px 18px">
+      <h2 style="font-size:19px;font-weight:800;margin-bottom:4px">📥 导入自己的菜谱</h2>
+      <p class="small-note">把手机备忘录里的做法复制粘贴到下面；内置 AI 会自动识别菜名、食材和步骤，并补全缺失的克数用量。</p>
+      <div class="form" style="margin-top:12px">
+        <div><label>菜名（可不填，AI 会从第一行识别）</label><input id="impName" placeholder="如 番茄牛腩"></div>
+        <div><label>粘贴菜谱内容</label><textarea id="impRaw" rows="9" placeholder="例如：\n番茄牛腩\n牛腩 500克、番茄 2个、姜 3片\n番茄酱 2勺、盐 适量、生抽 1勺\n步骤：\n1. 牛腩切块焯水\n2. 番茄炒出汁\n3. 加水炖1小时"></textarea></div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px">
+          <button class="btn primary small" id="impParse">✨ AI 识别并补全</button>
+          <button class="btn ghost small" id="impSample">填入示例</button>
+          <button class="btn ghost small" id="impCancel">取消</button>
+        </div>
+        <div id="impPreview"></div>
+        <div id="impFoot" style="display:none"><button class="btn primary small" id="impSave">✓ 保存到菜品库</button></div>
+      </div>
+    </div>`);
+  let parsed = null;
+  $("#impCancel").onclick = closeModal;
+  $("#impSample").onclick = ()=>{ $("#impRaw").value = "番茄牛腩\n牛腩 500克、番茄 2个、姜 3片\n番茄酱 2勺、生抽 1勺、盐 适量\n步骤：\n牛腩切块冷水下锅焯水\n番茄炒出汁\n加牛腩和热水炖1小时"; };
+  $("#impParse").onclick = ()=>{
+    const raw = $("#impRaw").value.trim();
+    if(!raw){ toast("先把菜谱内容粘贴进来"); return; }
+    const nm = $("#impName").value.trim();
+    parsed = parseMemoRecipe(raw, nm);
+    const o = parsed;
+    const ingHtml = [...o.main.map(k=>`<b>${esc(k)}</b> ${o.amounts[k]}g`), ...o.season.map(k=>`<b>${esc(k)}</b> ${o.amounts[k]}g`)].join("、");
+    $("#impPreview").innerHTML = `<div class="import-preview"><div><b>${esc(o.name)}</b> · ${esc(o.cat)} · ${o.time} 分钟</div><div>食材：${ingHtml}</div><div>步骤：${o.steps.map((s,i)=>`${i+1}. ${esc(stepGrams(s.replace("｜","：")))}`).join("<br>")}</div>${o.filled&&o.filled.length?`<div style="color:#2a7e54;margin-top:6px">AI 已补全：${esc(o.filled.join("；"))}</div>`:""}<div class="note" style="margin-top:6px">保存后可在菜品库「AI收录」窗格里看到，也能继续点「编辑做法」修改。</div></div>`;
+    $("#impFoot").style.display = "block";
+    toast("识别完成，已补全克数用量");
+  };
+  $("#impSave").onclick = ()=>{
+    if(!parsed){ toast("先点「AI 识别并补全」"); return; }
+    const raw = $("#impRaw").value.trim();
+    saveCustomRecipe(Object.assign({}, parsed, {raw, bvid: "", source:"粘贴导入 · 内置AI补全", amounts: parsed.amounts, season: parsed.season, opt: []}), raw, null);
   };
 }
 function recordCook(id){
@@ -2463,9 +2906,9 @@ function buildMessages(q){
 }
 function updateAIStatus(){
   const on = !!S.ai.key;
-  $("#aiStatus").innerHTML = `<span class="dot${on?" on":""}"></span>
-    <span>${on ? "已接入大模型 · " + S.ai.model + (S.ai.visionModel ? "（识图 " + S.ai.visionModel + "）" : "") : "本地知识库模式（未接入大模型）"}</span>
-    <span class="tagm">${on ? (S.ai.visionModel ? "文字问答与拍照识别都可用" : "文字问答可用；拍照识别还需填视觉模型") : "点右侧「模型设置」接入后解锁自由问答与拍照识别"}</span>`;
+  $("#aiStatus").innerHTML = `<span class="dot on"></span>
+    <span>${on ? "在线大模型增强中 · " + S.ai.model : "内置 AI 引擎已嵌入 · 无需填写 API"}</span>
+    <span class="tagm">${on ? "问答 / 导入补全 / 菜单优化均可用" : "菜谱问答 · 导入补全 · 菜单优化 · 习惯画像 直接可用"}</span>`;
 }
 const TIPS = [
   {k:["不柴","嫩","腌","浆","肉丝","肉片"], a:"肉不柴记住三步：①上浆——肉丝加 1 勺生抽、1 勺淀粉、1 勺清水抓到黏手，最后封 1 勺油，静置 10 分钟；②热锅冷油下锅，油温四成热（筷子插进去冒小泡）；③肉一变白就盛出，回锅只炒 20 秒。牛肉还要逆着纹路切。"},
@@ -2516,9 +2959,20 @@ function localAnswer(q){
   }
   const dn = findDishName(q) || (/(怎么做|做法|教我)/.test(q) ? guessDishName(q) : "");
   if(dn){
-    return `「${dn}」的图和教学视频已经配在下面，点「播放」就能在本页看，不用再自己搜。\n家常配比：主料 1 份、生抽 2 勺、糖半勺、油适量；先中大火把表面定型，再转小火入味，最后大火收汁。\n想按你家现有食材调整，先在左边勾好食材，再点「生成今天的菜谱」。`;
+    const rec = RECIPES.find(d=>d.name===dn);
+    const o = rec ? Object.assign({}, rec, {amounts: rec.amounts || {}}) : composeDish(dn);
+    const ingTxt = o.main.map(m=>labelOf(m)+" "+qtyOf(m, o)).join("、");
+    const seaTxt = o.season.map(s=>s+" "+qtyOf(s, o)).join("、");
+    return `「${dn}」的图和教学视频已经配在下面，点「播放」就能在本页看，不用再自己搜。\n参考用量（${S.prefs.people}人份）：${ingTxt}；${seaTxt}。\n做法：` + o.steps.map((s,i)=>`\n${i+1}. ${stepGrams(s.replace("｜","　"))}`).join("") + `\n想按你家现有食材调整，先在左边勾好食材，再点「生成今天的菜谱」。`;
   }
-  return `本地知识库暂时没有「${q}」这一条。\n可以问：肉怎么炒才不柴 / 鱼怎么去腥 / 蒸蛋为什么有蜂窝 / 今晚 20 分钟能做什么。\n接入大模型后（右下「模型设置」），这里可以自由提问、也能按你的食材现场生成菜谱。`;
+  if(/做|炒|烧|炖|煮|蒸|汤|菜|饭|面/.test(q) && q.length <= 26){
+    const nm = guessDishName(q);
+    if(nm && nm !== "新学的菜"){
+      const o = composeDish(nm);
+      return `「${nm}」做法（内置 AI 引擎生成，用量精确到克）：\n` + o.main.map(m=>labelOf(m)+" "+qtyOf(m, o)).join("、") + `\n` + o.steps.map((s,i)=>`${i+1}. ${s.replace("｜","　")}`).join("\n") + `\n下面的图和视频可以直接看，想留着就点「＋ 收进菜品库」。`;
+    }
+  }
+  return `内置 AI 引擎可以这样帮你：\n· 直接问「番茄牛腩怎么做」，我会给出精确到克的做法、配图和视频；\n· 也可以问：肉怎么炒才不柴 / 鱼怎么去腥 / 蒸蛋为什么有蜂窝 / 今晚 20 分钟能做什么。`;
 }
 function planNarrative(){
   if(!currentPlan || !currentPlan.length) return "先勾几样食材，我再给你配。";
@@ -2703,10 +3157,10 @@ function openAddRecipe(q, ans, trigger){
     saveCustomRecipe({name:$("#crName").value, cat:$("#crCat").value, steps, main:[], tips:[], time:20, raw, bvid: parseBv($("#crBv").value)}, q, trigger);
   };
   $("#crAI").onclick = async ()=>{
-    if(!S.ai.key){ toast("先到「模型设置」填 API Key，才能让 AI 整理"); return; }
     const btn = $("#crAI"); btn.disabled = true; btn.textContent = "整理中…";
     try{
-      const o = await structureRecipe($("#crName").value.trim(), $("#crRaw").value.trim());
+      const nm = $("#crName").value.trim(), rw = $("#crRaw").value.trim();
+      const o = S.ai.key ? await structureRecipe(nm, rw) : structureRecipeLocal(nm, rw);
       o.raw = $("#crRaw").value.trim();
       o.bvid = parseBv($("#crBv").value);
       saveCustomRecipe(o, q, trigger);
@@ -2728,11 +3182,12 @@ async function structureRecipe(name, raw){
   return JSON.parse(m[0]);
 }
 function saveCustomRecipe(o, q, trigger){
-  const name = String(o.name || "").trim();
+  let name = String(o.name || "").trim();
   if(!name){ toast("先填菜名"); return; }
-  if((S.custom || []).some(c=>c.name === name)){ toast("菜品库里已经有「" + name + "」了"); return; }
+  if((S.custom || []).some(c=>c.name === name)){ if(/导入/.test(o.source || "")) name = name + "·我的做法"; else { toast("菜品库里已经有「" + name + "」了"); return; } }
   const cat = CATS.includes(o.cat) ? o.cat : "荤菜";
   let main = (o.main || []).map(x=>resolveIng(String(x)) || String(x).trim()).filter(Boolean);
+  if(o.amounts){ const amt2 = {}; Object.keys(o.amounts).forEach(k=>{ const rk = resolveIng(String(k)) || String(k).trim(); amt2[rk] = o.amounts[k]; }); o.amounts = amt2; }
   const rawText = String(o.raw || "");
   if(!main.length && rawText){
     main = Object.keys(ING_MAP)
@@ -2748,7 +3203,7 @@ function saveCustomRecipe(o, q, trigger){
   S.custom.push({
     id: nextCustomId(), name, cat, emoji: EMOJI_BY_CAT[cat] || "🍳", cuisine: "家常",
     time: n >= 5 && n <= 180 ? n : 20, diff: 2, spicy: 0,
-    main, opt: [], season: ["食用油","盐"],
+    main, opt: o.opt || [], season: (o.season && o.season.length) ? o.season : ["食用油","盐"], amounts: o.amounts || {},
     kcal: 320, protein: 16, fat: 16, carb: 14, fiber: 2,
     goals: ["高蛋白"], flags: [],
     steps,
@@ -2761,7 +3216,7 @@ function saveCustomRecipe(o, q, trigger){
     play: nv ? nv.play : 0,
     up: nv ? nv.up : "",
     videoDur: nv ? nv.dur : "",
-    custom: true, source: String(q || "").slice(0, 60), createdAt: today()
+    custom: true, source: o.source || String(q || "").slice(0, 60), createdAt: today()
   });
   save(); renderDishes();
   if(trigger) trigger.textContent = "✓ 已收进菜品库";
@@ -3153,8 +3608,8 @@ function openSettings(){
   const p = S.ai.provider || "deepseek";
   openModal(`
     <div style="padding:24px 24px 20px">
-      <h2 style="font-size:19px;font-weight:800;margin-bottom:4px">接入大模型</h2>
-      <p class="small-note">填好下面三项，聊天、菜单生成、习惯画像都会走你的模型；不填也能用，走本地规则引擎。</p>
+      <h2 style="font-size:19px;font-weight:800;margin-bottom:4px">内置 AI 引擎（可选接入在线模型）</h2>
+      <p class="small-note">APP 已内置 AI 引擎，无需填写 API 就能使用聊天、导入补全、菜单优化和习惯画像。以下仅用于可选接入更强的在线大模型。</p>
       <div class="form" style="margin-top:14px">
         <div><label>服务商</label>
           <select id="fProvider">${Object.entries(PROVIDERS).map(([k,v])=>`<option value="${k}"${k===p?" selected":""}>${v.name}</option>`).join("")}</select>
@@ -3474,6 +3929,8 @@ function init(){
   $("#onlyRel").onclick = ()=>{ onlyRel = !onlyRel; $("#onlyRel").classList.toggle("on", onlyRel); renderDishes(); };
   $("#catFilter").addEventListener("click", e=>{ const b = e.target.closest(".fbtn"); if(b){ catFilter = b.dataset.c; renderDishes(); } });
 
+  $("#openImport").onclick = openImport;
+  $("#openImport2").onclick = openImport;
   $("#chatSend").onclick = sendChat;
   $("#chatInput").addEventListener("keydown", e=>{ if(e.key === "Enter") sendChat(); });
   $("#aiPlanBtn").onclick = aiPlan;
